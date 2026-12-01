@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlite3 import Row
 
-from . import audit, crypto, desk, sessions, throttle
+from . import audit, assist, crypto, desk, sessions, throttle
 from .protocol import conflict, missing
 from .sessions import StaffActor
 from .storage import Transaction
@@ -59,6 +59,8 @@ def change_password(
     )
     sessions.close_staff(tx, username, "password_changed")
     desk.cancel_scope(tx, "staff_password_changed", actor=actor.username, staff_at_site=username)
+    assist.cancel_open(tx, "staff_password_changed", actor=actor.username, staff_at_site=username)
+    assist.end_reviewer_seats(tx, username, "staff_password_changed")
     throttle.clear(tx, throttle.STAFF_ACCOUNT, tx.secrets.index("staff-account", username))
     audit.record(tx, "staff_password_changed", actor=actor.username, subject=username)
     return staff_view(get_staff(tx, username))
@@ -76,6 +78,8 @@ def set_staff_enabled(tx: Transaction, actor: StaffActor, *, username: str, enab
         if not enabled:
             sessions.close_staff(tx, username, "staff_disabled")
             desk.cancel_scope(tx, "staff_disabled", actor=actor.username, staff_at_site=username)
+            assist.cancel_open(tx, "staff_disabled", actor=actor.username, staff_at_site=username)
+            assist.end_reviewer_seats(tx, username, "staff_disabled")
         audit.record(
             tx, "staff_availability_changed", actor=actor.username, subject=username,
             detail={"enabled": enabled},
@@ -112,6 +116,7 @@ def set_site_enabled(tx: Transaction, actor: StaffActor, *, site: str, enabled: 
             sessions.close_seats(tx, "site_disabled", site=site)
             sessions.close_challenges(tx, site=site)
             desk.cancel_scope(tx, "site_disabled", actor=actor.username, site=site)
+            assist.cancel_open(tx, "site_disabled", actor=actor.username, site=site)
         audit.record(
             tx, "site_availability_changed", actor=actor.username, subject=site, site=site,
             detail={"enabled": enabled},
@@ -159,6 +164,14 @@ def assign(
             desk.cancel_scope(
                 tx, "staff_role_changed", actor=actor.username, staff_at_site=username, site=site,
             )
+            assist.cancel_open(
+                tx, "staff_role_changed", actor=actor.username, site=site,
+                staff_at_site=username,
+            )
+            if previous == "reviewer" and role != "reviewer":
+                assist.end_reviewer_seats(
+                    tx, username, "reviewer_authorization_revoked", site=site,
+                )
         audit.record(
             tx, "staff_assignment_changed", actor=actor.username, subject=username, site=site,
             detail={"from": previous, "to": role},
@@ -237,6 +250,9 @@ def set_registration(
             desk.cancel_scope(
                 tx, "registration_disabled", actor=actor.username, member_id=member_id, site=site,
             )
+            assist.cancel_open(
+                tx, "registration_disabled", actor=actor.username, member_id=member_id, site=site,
+            )
         audit.record(
             tx, "registration_changed", actor=actor.username, subject=member_id, site=site,
             detail={"enabled": enabled},
@@ -293,6 +309,7 @@ def terminal_cleanup(tx: Transaction, actor: StaffActor, terminal: Row, cause: s
     sessions.close_seats(tx, cause, terminal_id=terminal_id)
     sessions.close_challenges(tx, terminal_id=terminal_id)
     desk.cancel_scope(tx, cause, actor=actor.username, terminal_id=terminal_id)
+    assist.cancel_open(tx, cause, actor=actor.username, terminal_id=terminal_id)
 
 
 def retire_terminal(tx: Transaction, actor: StaffActor, *, terminal_id: str) -> dict:

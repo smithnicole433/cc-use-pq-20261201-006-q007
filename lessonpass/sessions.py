@@ -189,12 +189,13 @@ def issue_member(tx: Transaction, terminal: TerminalActor, member: Row, registra
     require_vacant(tx, terminal)
     bearer = crypto.bearer()
     digest = tx.secrets.index("member-session", bearer)
+    receipt = crypto.random_id()
     expiry = tx.now + SEAT_AGE
     tx.execute(
         "INSERT INTO member_session(digest, receipt, member_id, terminal_id, site, epoch, "
         "registration_revision, terminal_revision, started_at, last_seen, expires_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (digest, crypto.random_id(), member["member_id"], terminal.terminal_id, terminal.site, member["epoch"],
+        (digest, receipt, member["member_id"], terminal.terminal_id, terminal.site, member["epoch"],
          registration["revision"], terminal.revision, tx.now, tx.now, expiry),
     )
     close_challenges(tx, terminal_id=terminal.terminal_id)
@@ -204,6 +205,7 @@ def issue_member(tx: Transaction, terminal: TerminalActor, member: Row, registra
     )
     return {
         "member_session": bearer,
+        "receipt": receipt,
         "member_id": member["member_id"],
         "display_name": member["display_name"],
         "site": terminal.site,

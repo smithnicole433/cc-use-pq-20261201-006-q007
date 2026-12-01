@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import audit, desk, sessions, throttle
+from . import audit, assist, desk, sessions, throttle
 from .crypto import Secrets
 from .protocol import conflict
 from .storage import SCHEMA_VERSION, Store
@@ -23,7 +23,10 @@ def verify_snapshot(db: sqlite3.Connection) -> dict:
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise RuntimeError("数据库存在丢失的引用")
     counts = {}
-    for table in ("site", "staff", "member", "registration", "terminal", "permit", "intake", "audit"):
+    for table in (
+        "site", "staff", "member", "registration", "terminal", "permit",
+        "assist_enrollment", "assist_case", "intake", "audit",
+    ):
         counts[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
     return counts
 
@@ -111,6 +114,7 @@ def quarantine(store: Store, owner_password: str) -> dict:
             sessions.close_seats(tx, reason, site=site["code"])
             sessions.close_challenges(tx, site=site["code"])
             desk.cancel_scope(tx, reason, actor="system", site=site["code"])
+        assist.cancel_open(tx, reason, actor="system")
         tx.execute("UPDATE staff SET enabled=owner, reset_required=1-owner, epoch=epoch+1")
         tx.execute(
             "UPDATE staff SET password=? WHERE owner=1",

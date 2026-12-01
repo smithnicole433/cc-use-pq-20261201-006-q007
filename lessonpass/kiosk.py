@@ -8,7 +8,7 @@ from .client import Client, TransportError
 from .protocol import Problem
 
 WELCOME = "阅读终端"
-FREE_MENU = "1 登录  2 领用或补领数字口令  0 关闭"
+FREE_MENU = "1 登录  2 领用或补领数字口令  3 协助登录（输入本人卡号确认）  0 关闭"
 OCCUPIED_MENU = "1 查看当前身份  2 退出席位  0 关闭"
 OUTCOME_UNCERTAIN = "操作可能已提交。登录请等待席位超时或请值班员确认，领用请先尝试用新口令登录。"
 
@@ -52,6 +52,8 @@ class Kiosk:
                 self.leave()
             elif action == "2":
                 self.collect()
+            elif action == "3" and not current:
+                self.assist_login()
             else:
                 self.console.show("请按界面上的数字选择")
         except Problem as error:
@@ -83,6 +85,12 @@ class Kiosk:
             return
         self.device.call("member/collect", code=pickup, badge=badge, next_pin=pin)
         self.console.show("已设置数字口令，请返回登录")
+
+    def assist_login(self) -> None:
+        badge = self.console.ask("学员卡号：").strip()
+        result = self.device.call("assist/confirm", badge=badge)
+        self.seat = self.device.at_terminal(self.device.credentials.terminal, result["member_session"])
+        self.console.show("协助确认完成，已登录：" + result["display_name"])
 
     def identify(self) -> None:
         result = self.seat.call("member/profile")

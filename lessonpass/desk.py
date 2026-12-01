@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlite3 import Row
 
-from . import audit, crypto, sessions, throttle
+from . import audit, assist, crypto, sessions, throttle
 from .protocol import conflict, expired, forbidden, missing, throttled, unauthenticated
 from .sessions import StaffActor, TerminalActor
 from .storage import Transaction
@@ -257,6 +257,7 @@ def collect(tx: Transaction, terminal: TerminalActor, *, code: str, badge: str, 
     secret = tx.secrets.protect("pin", next_pin)
     tx.execute("UPDATE member SET pin=?, epoch=?, held=0 WHERE member_id=?", (secret, next_epoch, member["member_id"]))
     sessions.close_seats(tx, "credential_changed", member_id=member["member_id"])
+    assist.cancel_open(tx, "credential_changed", actor=terminal.terminal_id, member_id=member["member_id"])
     throttle.clear(tx, throttle.MEMBER_ACCOUNT, tx.secrets.index("member-account", badge))
     transition(tx, permit, "collected", actor=terminal.terminal_id, cause="credential_issued")
     return {"member_id": member["member_id"], "kind": permit["kind"], "requires_login": True}

@@ -161,3 +161,55 @@ CREATE TABLE IF NOT EXISTS intake (
     UNIQUE(site, member_id),
     FOREIGN KEY(member_id, site) REFERENCES registration(member_id, site)
 ) STRICT;
+
+-- 学员在某个阅读点登记“接受短时协助登录”。这是独立于名册资格的当场协助同意，
+-- 名册停用、挂失或本登记停用都会在办理各阶段被重新核验。
+CREATE TABLE IF NOT EXISTS assist_enrollment (
+    member_id TEXT NOT NULL REFERENCES member(member_id),
+    site TEXT NOT NULL REFERENCES site(code),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
+    reason TEXT NOT NULL,
+    registered_by TEXT NOT NULL REFERENCES staff(username),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(member_id, site),
+    FOREIGN KEY(member_id, site) REFERENCES registration(member_id, site)
+) STRICT;
+
+-- 一次本人到场的短时协助登录办理单。
+-- requested：值班员凭本人卡号提交第一次确认；approved：另一名复核员独立核验
+-- 同一人与指定终端后的第二次确认，等待学员在终端完成确认；confirmed：终端
+-- 已完成确认并开出本人阅读席位。cancelled/expired 为收回或到期的终态。
+CREATE TABLE IF NOT EXISTS assist_case (
+    assist_id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL REFERENCES member(member_id),
+    badge TEXT NOT NULL,
+    site TEXT NOT NULL REFERENCES site(code),
+    terminal_id TEXT NOT NULL REFERENCES terminal(terminal_id),
+    terminal_revision INTEGER NOT NULL,
+    registration_revision INTEGER NOT NULL,
+    enrollment_revision INTEGER NOT NULL,
+    member_epoch INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    requested_by TEXT NOT NULL REFERENCES staff(username),
+    reviewed_by TEXT REFERENCES staff(username),
+    state TEXT NOT NULL CHECK(state IN ('requested', 'approved', 'confirmed', 'cancelled', 'expired')),
+    seat_receipt TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    approved_at INTEGER,
+    confirmed_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    CHECK(reviewed_by IS NULL OR requested_by <> reviewed_by),
+    FOREIGN KEY(member_id, site) REFERENCES registration(member_id, site)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_assist ON assist_case(member_id)
+WHERE state IN ('requested', 'approved');
+CREATE INDEX IF NOT EXISTS open_assists_by_site ON assist_case(site, state, created_at, assist_id)
+WHERE state IN ('requested', 'approved');
+CREATE INDEX IF NOT EXISTS open_assists_by_terminal ON assist_case(terminal_id)
+WHERE state IN ('requested', 'approved');
+CREATE INDEX IF NOT EXISTS confirmed_assists_by_reviewer ON assist_case(reviewed_by, site)
+WHERE state = 'confirmed';

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlite3 import Row
 
-from . import audit, desk, directory, sessions
+from . import audit, assist, desk, directory, sessions
 from .protocol import conflict, missing
 from .sessions import StaffActor, TerminalActor
 from .storage import Transaction
@@ -23,9 +23,15 @@ def hold(tx: Transaction, actor: StaffActor, *, site: str, member_id: str, reaso
         )
         closed = sessions.close_seats(tx, "credential_held", member_id=member_id)
         cancelled = desk.cancel_scope(tx, "credential_held", actor=actor.username, member_id=member_id)
+        cancelled_assists = assist.cancel_open(
+            tx, "credential_held", actor=actor.username, member_id=member_id,
+        )
         audit.record(
             tx, "credential_held", actor=actor.username, subject=member_id, site=site,
-            detail={"reason": reason, "ended_sessions": closed, "cancelled_permits": cancelled},
+            detail={
+                "reason": reason, "ended_sessions": closed,
+                "cancelled_permits": cancelled, "cancelled_assists": cancelled_assists,
+            },
         )
         for other in sites:
             if other["site"] != site:
@@ -113,6 +119,12 @@ def workload(tx: Transaction, actor: StaffActor, *, site: str) -> dict:
         "FROM permit WHERE site=? AND expires_at>?",
         (site, tx.now),
     )
+    assists = tx.one(
+        "SELECT count(*) FILTER (WHERE state='requested') AS requested, "
+        "count(*) FILTER (WHERE state='approved') AS awaiting_confirmation "
+        "FROM assist_case WHERE site=? AND expires_at>?",
+        (site, tx.now),
+    )
     terminals = tx.one(
         "SELECT count(*) FILTER (WHERE terminal.enabled=1) AS available, "
         "count(*) FILTER (WHERE s.expires_at>? AND s.last_seen>?) AS occupied "
@@ -125,5 +137,6 @@ def workload(tx: Transaction, actor: StaffActor, *, site: str) -> dict:
         "sampled_at": tx.now,
         "roster": dict(roster),
         "permits": dict(permits),
+        "assists": dict(assists),
         "terminals": dict(terminals),
     }

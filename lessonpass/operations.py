@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from . import audit, desk, directory, intake, interventions, protocol as p, sessions, signin, throttle
+from . import audit, assist, desk, directory, intake, interventions, protocol as p, sessions, signin, throttle
 from .storage import Store, Transaction
 
 AUTH_STAFF = "staff"
@@ -45,6 +45,8 @@ AFTER_ID = p.OptionalField(p.ID, "")
 AFTER_SITE = p.OptionalField(p.SITE, "")
 SEQUENCE = p.number(0, 2 ** 63 - 1)
 PERMIT_STATE = p.option("submitted", "approved", "collected", "cancelled", "expired")
+ASSIST_STATE = p.option("requested", "approved", "confirmed", "cancelled", "expired")
+ASSIST_RECORD_ID = p.OptionalField(p.ID, "")
 
 
 def register_staff(
@@ -87,6 +89,7 @@ def sweep(tx: Transaction, actor: sessions.StaffActor, *, batch: int) -> dict:
     actor.require_owner()
     ended = sessions.sweep(tx, batch=batch)
     ended["permits"] = desk.expire_pending(tx, batch=batch)
+    ended["assist_cases"] = assist.expire_pending(tx, batch=batch)
     ended["throttle_buckets"] = throttle.prune(tx, batch=batch)
     return ended
 
@@ -195,6 +198,54 @@ OPERATIONS = {
         "limit": PAGE_SIZE,
         "state": p.OptionalField(PERMIT_STATE, None),
     }),
+    "assist/enroll": Operation(AUTH_STAFF, assist.enroll, {
+        "site": p.SITE,
+        "member_id": p.OptionalField(p.ID, None),
+        "badge": p.OptionalField(p.BADGE, None),
+        "reason": p.REASON,
+    }, 201),
+    "assist/availability": Operation(AUTH_STAFF, assist.set_enrollment, {
+        "site": p.SITE,
+        "member_id": p.ID,
+        "enabled": p.truth,
+    }),
+    "assist/request": Operation(AUTH_STAFF, assist.create_request, {
+        "site": p.SITE,
+        "badge": p.OptionalField(p.BADGE, None),
+        "member_id": p.OptionalField(p.ID, None),
+        "terminal_id": p.ID,
+        "reason": p.REASON,
+    }, 201),
+    "assist/approve": Operation(AUTH_STAFF, assist.approve, {
+        "site": p.SITE,
+        "assist_id": ASSIST_RECORD_ID,
+        "case_id": ASSIST_RECORD_ID,
+        "request_id": ASSIST_RECORD_ID,
+        "id": ASSIST_RECORD_ID,
+    }),
+    "assist/cancel": Operation(AUTH_STAFF, assist.cancel, {
+        "site": p.SITE,
+        "assist_id": ASSIST_RECORD_ID,
+        "case_id": ASSIST_RECORD_ID,
+        "request_id": ASSIST_RECORD_ID,
+        "id": ASSIST_RECORD_ID,
+    }),
+    "assist/get": Operation(AUTH_STAFF, assist.get, {
+        "site": p.SITE,
+        "assist_id": ASSIST_RECORD_ID,
+        "case_id": ASSIST_RECORD_ID,
+        "request_id": ASSIST_RECORD_ID,
+        "id": ASSIST_RECORD_ID,
+    }),
+    "assist/list": Operation(AUTH_STAFF, assist.queue, {
+        "site": p.SITE,
+        "after": AFTER_ID,
+        "limit": PAGE_SIZE,
+        "state": p.OptionalField(ASSIST_STATE, None),
+    }),
+    "assist/confirm": Operation(AUTH_TERMINAL, assist.confirm, {
+        "badge": p.BADGE,
+    }),
     "roster/hold": Operation(AUTH_STAFF, interventions.hold, {
         "site": p.SITE,
         "member_id": p.ID,
@@ -237,6 +288,25 @@ OPERATIONS = {
         "batch": p.OptionalField(p.number(1, 500), 100),
     }),
 }
+
+# 同一套协助办理操作的兼容别名：不同控制台可能按 create/register/login 等习惯调用，
+# 或使用 assists/assistance 资源前缀；别名与规范操作共享同一处理器和字段校验。
+_ASSIST_ACTION_ALIASES = {
+    "assist/enroll": ("assist/register",),
+    "assist/request": ("assist/create", "assist/submit"),
+    "assist/get": ("assist/result", "assist/status"),
+    "assist/confirm": ("assist/login", "member/assist"),
+}
+for _canonical, _alias_names in _ASSIST_ACTION_ALIASES.items():
+    for _alias in _alias_names:
+        OPERATIONS[_alias] = OPERATIONS[_canonical]
+for _prefix in ("assists", "assistance"):
+    for _name in (
+        "enroll", "register", "availability", "request", "create", "submit",
+        "approve", "cancel", "get", "result", "status", "list", "confirm", "login",
+    ):
+        if f"assist/{_name}" in OPERATIONS:
+            OPERATIONS[f"{_prefix}/{_name}"] = OPERATIONS[f"assist/{_name}"]
 
 
 class Service:
